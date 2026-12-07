@@ -181,6 +181,29 @@ const useIsNarrow = (bp = 640) => {
 };
 
 // ─── DATA ─────────────────────────────────────────────────────────────────────
+// 2027 Colas paycheck breakdown — the math behind the net take-home line.
+// Steady state from ~Feb 2027 on (401k running). Elections finalized Dec 2026.
+// rawNet = gross − deductions − taxes; the small W-4 trim is what we hold the
+// budgeted net at $3,650 (decision: keep $3,650, close the gap via W-4).
+const PAYCHECK_2027 = {
+  gross: 5270.83,
+  deductions: [
+    { label: "Medical — Regence PPO $2k (family)", amt: 320.00 },
+    { label: "Dental — Unum (family)",             amt: 44.00 },
+    { label: "Vision — Unum / EyeMed",             amt: 9.00 },
+    { label: "Health FSA ($3,500/yr)",             amt: 145.83 },
+    { label: "Voluntary life / AD&D",              amt: 6.09 },
+    { label: "401k — 4% (pre-tax)",                amt: 210.83 },
+  ],
+  taxes: [
+    { label: "Federal income tax",          amt: 240 },
+    { label: "Social Security + Medicare",  amt: 364 },
+    { label: "Oregon income tax",           amt: 273 },
+    { label: "OR transit + Paid Leave",     amt: 37 },
+  ],
+  net: 3650,
+  asOf: "Steady state — Feb 2027 on (401k running). Dec runs on 2026 elections.",
+};
 const DEFAULT_D = {
   date: "November 10, 2026",
   // The month the cash-flow forecast runs over. endDay = last day of the month.
@@ -202,8 +225,8 @@ const DEFAULT_D = {
   // Billing cash-flow walk; `allocate:true` income (e.g. ADU rent) is money that
   // lands elsewhere and is available to allocate, not auto-credited to Billing.
   income: { total: 8300, sources: [
-    { label: "Paycheck", amt: 3650, acct: "Billing", when: "15th", day: 15, note: "After taxes & deductions" },
-    { label: "Paycheck", amt: 3650, acct: "Billing", when: "30th", day: 30, note: "After taxes & deductions" },
+    { label: "Paycheck", amt: 3650, acct: "Billing", when: "15th", day: 15, note: "After taxes & deductions", paycheck: PAYCHECK_2027 },
+    { label: "Paycheck", amt: 3650, acct: "Billing", when: "30th", day: 30, note: "After taxes & deductions", paycheck: PAYCHECK_2027 },
     { label: "ADU rent (usable)", amt: 1000, acct: "Baselane", when: "Monthly", day: 5, allocate: true, note: "Available to allocate to savings / projects / bills" },
   ]},
 
@@ -301,7 +324,16 @@ const mergeD = (saved) => {
     date:         saved.date         ?? DEFAULT_D.date,
     cycle:        { ...DEFAULT_D.cycle, ...(saved.cycle || {}) },
     accounts:     { ...DEFAULT_D.accounts, ...(saved.accounts || {}) },
-    income:       { total: saved.income?.total ?? DEFAULT_D.income.total, sources: saved.income?.sources ?? DEFAULT_D.income.sources },
+    income:       (() => {
+      const base = saved.income?.sources ?? DEFAULT_D.income.sources;
+      // Re-attach paycheck breakdowns from the seed (saved overrides don't carry them).
+      const sources = base.map(s => {
+        if (s.paycheck) return s;
+        const m = DEFAULT_D.income.sources.find(d => d.paycheck && d.label === s.label && d.when === s.when);
+        return m ? { ...s, paycheck: m.paycheck } : s;
+      });
+      return { total: saved.income?.total ?? DEFAULT_D.income.total, sources };
+    })(),
     grocery:      { ...DEFAULT_D.grocery, ...(saved.grocery || {}) },
     transfers:    saved.transfers ?? DEFAULT_D.transfers,
     spending:     saved.spending     ?? DEFAULT_D.spending,
@@ -2356,11 +2388,11 @@ const getMovements = (D) => {
 // The calendar month the cycle covers → { year, month(0-indexed) }. Lets weekly
 // schedules land on real weekdays (so "every Friday" is 4 or 5 times automatically).
 const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+// "This month" is always the real current calendar month — not the seed label
+// (nothing updates that label anymore, so it would pin the app to its authoring
+// month). offset 0 = this month, 1 = next, etc. Self-heals as months roll.
 const cycleBase = (D) => {
-  const lbl = D.cycle?.label || '';
-  const parts = lbl.trim().split(/\s+/);
-  const guess = parts.length >= 2 ? new Date(`${parts[0]} 1, ${parts[1]}`) : new Date();
-  const d = isNaN(guess.getTime()) ? new Date() : guess;
+  const d = new Date();
   return { year: d.getFullYear(), month: d.getMonth() };
 };
 
@@ -2416,9 +2448,9 @@ const monthCycle = (D, offset) => {
 // (chain next month onto this month's projected end).
 const buildProjection = (D, asOfDay, opts = {}) => {
   const cyc = opts.cycle;
-  const endDay = cyc ? cyc.endDay : (D.cycle?.endDay || 30);
+  const endDay = cyc ? cyc.endDay : monthCycle(D, 0).endDay;
   const base = cyc ? { year: cyc.year, month: cyc.month } : cycleBase(D);
-  const label = cyc ? cyc.label : (D.cycle?.label || '');
+  const label = cyc ? cyc.label : monthCycle(D, 0).label;
   const start = opts.start != null ? opts.start : (Number(D.accounts?.billing) || 0);
 
   const events = [];
@@ -2558,7 +2590,7 @@ const BalanceChart = ({ flow }) => {
 // ─── SCREEN: CASH FLOW TIMELINE (This Month) ─────────────────────────────────
 const CashFlowTimeline = ({ onGo }) => {
   const today = new Date();
-  const [asOfDay, setAsOfDay] = useState(() => Math.min(today.getDate(), D.cycle?.endDay || 30));
+  const [asOfDay, setAsOfDay] = useState(() => Math.min(today.getDate(), monthCycle(D, 0).endDay));
   const [monthOffset, setMonthOffset] = useState(0);
   const [openTile, setOpenTile] = useState(null);
   const isFuture = monthOffset > 0;
@@ -3178,7 +3210,7 @@ const Transfers = ({ onGo }) => {
               <span style={{ fontWeight:800 }}>Total this month</span>
               <span style={{ fontWeight:800, color:T.amber }}>{$(Math.round(monthlyOut))}/mo</span>
             </div>
-            <p style={{ fontSize:11, color:T.dim, marginTop:8, lineHeight:1.5 }}>Uses the <strong>actual</strong> count of each transfer in {D.cycle?.label || 'this month'} — so a 5-Friday month shows 5 grocery transfers, not an average. Matches the This Month projection. Tap a line to jump to it.</p>
+            <p style={{ fontSize:11, color:T.dim, marginTop:8, lineHeight:1.5 }}>Uses the <strong>actual</strong> count of each transfer in {monthCycle(D, 0).label || 'this month'} — so a 5-Friday month shows 5 grocery transfers, not an average. Matches the This Month projection. Tap a line to jump to it.</p>
           </div>
         )}
       </Card>
@@ -3253,10 +3285,10 @@ const Transfers = ({ onGo }) => {
 const Today = ({ onGo }) => {
   const [acct, setAcct] = useState(() => ({ ...D.accounts }));
   const totals = recomputeTotals(acct);
-  const asOf = Math.min(new Date().getDate(), D.cycle?.endDay || 30);
+  const asOf = Math.min(new Date().getDate(), monthCycle(D, 0).endDay);
   const flow = buildProjection({ ...D, accounts: acct }, asOf);
   const covered = flow.low.balance >= 0;
-  const monthAbbr = (D.cycle?.label || '').split(' ')[0].slice(0,3);
+  const monthAbbr = (monthCycle(D, 0).label || '').split(' ')[0].slice(0,3);
 
   const setBal = (k, v) => {
     const next = { ...acct, [k]: v === '' ? 0 : parseFloat(v) || 0 };
@@ -3348,6 +3380,7 @@ const IncomeBills = () => {
   const lbl = { fontSize:11, color:T.dim, fontWeight:700, marginBottom:3, display:'block' };
   const [incBd, setIncBd] = useState(false);
   const [billBd, setBillBd] = useState(false);
+  const [openPay, setOpenPay] = useState(null);
   const [billFilter, setBillFilter] = useState(null);
   const [tagInput, setTagInput] = useState({});
   const SUGGESTED_TAGS = ['subscription','must-have','want','review'];
@@ -3357,6 +3390,50 @@ const IncomeBills = () => {
   const shownBills = billFilter ? bills.filter(b=>(b.tags||[]).includes(billFilter)) : bills;
   const filterChip = (on) => ({ background: on?T.ink:'#fff', color: on?'#fff':T.dim, border:`1px solid ${on?T.ink:T.border}`, borderRadius:100, padding:'5px 12px', fontSize:12, fontWeight:700, cursor:'pointer' });
   const jumpTo = (id) => { try { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior:'smooth', block:'center' }); el.style.transition='box-shadow .2s'; el.style.boxShadow=`0 0 0 2px ${T.green}`; setTimeout(()=>{ el.style.boxShadow='none'; }, 1400); } } catch {} };
+  // One label/amount line in the paycheck waterfall.
+  const pr = (l, r, o={}) => (
+    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', gap:8, padding:'4px 0' }}>
+      <span style={{ fontSize:13, color: o.bold?T.ink:T.dim, fontWeight:o.bold?700:400 }}>{l}</span>
+      <span style={{ fontSize:14, fontWeight:o.bold?800:600, color: o.green?T.green:o.amber?T.amber:T.ink }}>{r}</span>
+    </div>
+  );
+  // Expandable "how we get to the net" breakdown for a paycheck source.
+  const payBreakdown = (s) => {
+    const pc = s.paycheck;
+    const totDed = pc.deductions.reduce((a,x)=>a+x.amt,0);
+    const totTax = pc.taxes.reduce((a,x)=>a+x.amt,0);
+    const rawNet = Math.round(pc.gross - totDed - totTax);
+    const w4 = Math.round(pc.net - rawNet);
+    const mismatch = Math.round(Number(s.amt)||0) !== Math.round(pc.net);
+    const open = openPay === s._id;
+    return (
+      <div style={{ marginTop:4, borderTop:`1px solid ${T.border}`, paddingTop:10 }}>
+        {mismatch && (
+          <div style={{ background:T.amberBg, border:`1px solid ${T.amberMid}`, borderRadius:10, padding:'8px 12px', marginBottom:8, fontSize:12.5, color:T.ink, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+            <span style={{ flex:'1 1 180px' }}>⚠ This amount no longer matches the paycheck breakdown ({$(pc.net)}).</span>
+            <button onClick={()=>updSource(s._id,'amt',pc.net)} style={{ background:'#fff', border:`1px solid ${T.amber}`, color:T.amber, borderRadius:8, padding:'5px 11px', fontSize:12, fontWeight:700, cursor:'pointer', whiteSpace:'nowrap' }}>Reset to {$(pc.net)}</button>
+          </div>
+        )}
+        <button onClick={()=>setOpenPay(o=>o===s._id?null:s._id)} style={{ background:'none', border:'none', color:T.dim, fontSize:13, fontWeight:700, cursor:'pointer', padding:0 }}>{open?'▲ Hide the math':`▼ How we get to ${$(pc.net)}`}</button>
+        {open && (
+          <Card style={{ background:'#F7F4EE', marginTop:10, border:`1px solid ${T.border}` }}>
+            {pc.asOf && <p style={{ fontSize:11, color:T.dim, marginBottom:8, lineHeight:1.5 }}>{pc.asOf}</p>}
+            {pr('Gross (per check)', $$(pc.gross), { bold:true })}
+            <p style={{ fontSize:11, fontWeight:800, letterSpacing:.5, textTransform:'uppercase', color:T.dim, margin:'10px 0 2px' }}>Pre-tax deductions</p>
+            {pc.deductions.map((x,i)=><div key={'d'+i}>{pr(x.label, '−'+$$(x.amt))}</div>)}
+            <p style={{ fontSize:11, fontWeight:800, letterSpacing:.5, textTransform:'uppercase', color:T.dim, margin:'10px 0 2px' }}>Taxes (est.)</p>
+            {pc.taxes.map((x,i)=><div key={'t'+i}>{pr(x.label, '−'+$$(x.amt))}</div>)}
+            <div style={{ borderTop:`1px solid ${T.border}`, marginTop:8, paddingTop:8 }}>
+              {pr('Raw net', '~'+$(rawNet))}
+              {w4!==0 && pr(w4>0?'Planned W-4 trim':'W-4 adjustment', (w4>0?'+':'')+$(w4), { amber:true })}
+              {pr('Budgeted net', $(pc.net), { bold:true, green:true })}
+            </div>
+            <p style={{ fontSize:11, color:T.dim, marginTop:8, lineHeight:1.5 }}>Deductions & taxes are pre-tax where noted, so each lowers withholding too. We hold the line at {$(pc.net)}; the small W-4 trim closes the gap vs the raw calc.</p>
+          </Card>
+        )}
+      </div>
+    );
+  };
   const breakdown = (rows, total, totalLabel) => (
     <Card style={{ background:'#F7F4EE', marginTop:14, border:`1px solid ${T.border}` }}>
       <p style={{ fontSize:12, fontWeight:800, letterSpacing:.5, textTransform:'uppercase', color:T.dim, marginBottom:8 }}>What makes {$(Math.round(total))}</p>
@@ -3403,6 +3480,7 @@ const IncomeBills = () => {
                 </label>
                 <button onClick={()=>rmSource(s._id)} style={{ background:T.coralBg, color:T.coral, border:`1px solid ${T.coralMid}`, borderRadius:10, padding:'8px 14px', fontSize:13, cursor:'pointer', fontWeight:700, marginLeft:'auto' }}>Remove</button>
               </div>
+              {s.paycheck && payBreakdown(s)}
             </Card>
           ))}
         </div>
