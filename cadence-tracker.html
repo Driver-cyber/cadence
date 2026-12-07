@@ -271,8 +271,8 @@
   {
     "project": "Cadence",
     "repo": "Driver-cyber/cadence",
-    "updated": "2026-11-10",
-    "phase": "Cash-flow pivot — Phase A live, Phase B on branch",
+    "updated": "2026-12-07",
+    "phase": "Cash-flow cockpit shipped on branch — live-use refinement (2027 benefits, date fixes)",
     "branch": "claude/cadence-claude-export-feature-5bxn1a",
     "deploy_url": "cadence.pages.dev",
     "columns": [
@@ -280,13 +280,25 @@
         "title": "Now",
         "priorities": [
           {
-            "title": "Merge Goals & Progress, then Phase C",
-            "desc": "Phase B (Goals & Progress tracker) is on the branch — review + merge to deploy. Then Phase C: a recurring-bills tracker to re-examine fixed bills, cut costs, or switch payment methods.",
+            "title": "Deploy cockpit + live-use refinement",
+            "desc": "The cash-flow cockpit (Today / This Month / Transfers / Income & Bills / Allocate — one mode, live-saved) is built on the branch. Deploying + refining against real use: 2027 paycheck breakdown, date anchoring, balances.",
             "status": "ready",
-            "statusLabel": "Ready to ship"
+            "statusLabel": "Deploying"
           }
         ],
         "shipped": [
+          {
+            "date": "2026-12-07",
+            "what": "Explained paycheck line: each Colas income line shows a collapsible 'How we get to $3,650' breakdown (gross → 2027 pre-tax deductions → est. taxes → raw net → W-4 trim → net), with an amber guardrail that warns + offers reset if the amount is edited off the breakdown. Finalized 2027 benefit elections baked in.",
+            "tags": ["feature", "income", "benefits", "ux"],
+            "learned": "A single net number invites 'is that right?' doubt — showing the gross-to-net waterfall (and a reconciling W-4 line) makes the figure defensible and easy to re-check when elections change."
+          },
+          {
+            "date": "2026-12-07",
+            "what": "Fixed 'This Month' date anchoring — it showed the current month as 'next month' because cycleBase derived the month from a stale seed label. Now anchors to the real current date (self-heals as months roll); routed all current-month reads through monthCycle(D,0).",
+            "tags": ["bug-fix", "cash-flow", "dates"],
+            "learned": "Don't pin 'this month' to a seed field nothing updates — anchor to new Date() so the app stays correct without manual month bumps."
+          },
           {
             "date": "2026-11-10",
             "what": "Phase B: Goals screen becomes Goals & Progress — a surplus-to-progress tracker. Shows the monthly surplus and how much is allocated this month, lets Chad & Joelle log contributions to each goal (+100/+250/+500 chips, undo, celebrate toast), tracks progress bars + % + a recent-activity log, and supports add/edit/delete. Contributions persist in budget_data (no schema change).",
