@@ -2466,6 +2466,14 @@ const buildProjection = (D, asOfDay, opts = {}) => {
     if (bal < low.balance) low = { balance: bal, day: e.day, label: e.label };
     return row;
   });
+  // End-of-day low: same-day ins/outs clear together at the bank, so a dip that
+  // recovers by day's end isn't a real overdraft (just transaction ordering).
+  // Track each day's CLOSING balance and take the min — this drives the
+  // shortfall/float alerts, while `low` (intraday) still colors the walk rows.
+  const closeByDay = new Map();
+  walk.forEach(e => closeByDay.set(e.day, { balance: e.balance, label: e.label }));
+  let eodLow = { balance: start, day: asOfDay, label: 'Starting balance' };
+  for (const [day, v] of closeByDay) if (v.balance < eodLow.balance) eodLow = { balance: v.balance, day, label: v.label };
 
   const sumKind = k => walk.filter(e => e.kind === k).reduce((s, e) => s + e.amount, 0);
   const incomeTotal   = sumKind('income');
@@ -2473,7 +2481,7 @@ const buildProjection = (D, asOfDay, opts = {}) => {
   const transferTotal = sumKind('transfer');
   const allocatable   = (D.income?.sources || []).filter(s => s.allocate).reduce((s, x) => s + (Number(x.amt) || 0), 0);
 
-  return { start, end: bal, walk, low, incomeTotal, billTotal, transferTotal, groceryTotal: transferTotal, allocatable, asOfDay, endDay };
+  return { start, end: bal, walk, low, eodLow, incomeTotal, billTotal, transferTotal, groceryTotal: transferTotal, allocatable, asOfDay, endDay };
 };
 
 // Split the projection walk into pay-period buckets (before/after a split day,
@@ -2492,9 +2500,14 @@ const buildPeriods = (flow, split = 15) => {
     const sum = k => events.filter(e => e.kind === k).reduce((s, e) => s + e.amount, 0);
     const income = sum('income'), bills = sum('bill'), transfers = sum('transfer');
     const bals = events.map(e => e.balance);
-    const minBal = bals.length ? Math.min(entering, ...bals) : entering;
     const exit = bals.length ? bals[bals.length - 1] : entering;
-    const out = { ...r, entering, events, income, bills, transfers, minBal, exit, covered: minBal >= -0.005, shortfall: Math.max(0, Math.round(-minBal * 100) / 100), lowDay: (() => { let d = null, m = entering; for (const e of events) if (e.balance < m) { m = e.balance; d = e.day; } return d; })() };
+    // End-of-day balances within this period — a same-day dip that recovers
+    // doesn't count, matching the headline shortfall logic.
+    const closeByDay = new Map();
+    events.forEach(e => closeByDay.set(e.day, e.balance));
+    const minBal = closeByDay.size ? Math.min(entering, ...closeByDay.values()) : entering;
+    const lowDay = (() => { let d = null, m = entering; for (const [day, b] of closeByDay) if (b < m) { m = b; d = day; } return d; })();
+    const out = { ...r, entering, events, income, bills, transfers, minBal, exit, covered: minBal >= -0.005, shortfall: Math.max(0, Math.round(-minBal * 100) / 100), lowDay };
     entering = exit;
     return out;
   });
@@ -2603,8 +2616,8 @@ const CashFlowTimeline = ({ onGo }) => {
   }
   const cycle = monthCycle(D, monthOffset);
   const periods = buildPeriods(flow);
-  const covered = flow.low.balance >= 0;
-  const shortfall = covered ? 0 : Math.ceil((-flow.low.balance) / 50) * 50;
+  const covered = flow.eodLow.balance >= 0;
+  const shortfall = covered ? 0 : Math.ceil((-flow.eodLow.balance) / 50) * 50;
   const sources = floatSources(D);
   const monthLabel = cycle.label;
   const dayLabel = (d) => `${(monthLabel.split(' ')[0] || '').slice(0,3)} ${d}`;
@@ -2652,12 +2665,12 @@ const CashFlowTimeline = ({ onGo }) => {
           {(covered ? '✓ You’re covered ' : '⚠ You run short ') + (isFuture ? `in ${monthLabel.split(' ')[0]}` : 'this month')}
         </p>
         <p style={{ fontSize: 'clamp(38px,9vw,60px)', fontWeight: 800, letterSpacing: -2, lineHeight: 1, color: covered ? '#fff' : T.coral }}>
-          {flow.low.balance < 0 ? '−' : ''}{$$(Math.abs(flow.low.balance)).replace('-','')}
+          {flow.eodLow.balance < 0 ? '−' : ''}{$$(Math.abs(flow.eodLow.balance)).replace('-','')}
         </p>
         <p style={{ fontSize: 14, marginTop: 10, opacity: covered ? .8 : 1, maxWidth: 520, margin:'10px auto 0', lineHeight: 1.6 }}>
           {covered
-            ? `That's your lowest point — on ${dayLabel(flow.low.day)}, Billing never drops below ${$$(flow.low.balance)}. You can cover every bill from checking.`
-            : `That's how far Billing dips, around ${dayLabel(flow.low.day)} (${flow.low.label}). To stay above zero you'll need to float about ${$(shortfall)} into checking before then.`}
+            ? `Every day ends in the black — the tightest it closes is ${$$(flow.eodLow.balance)} on ${dayLabel(flow.eodLow.day)}. Any same-day dips clear at the bank.`
+            : `Billing is still under at the end of ${dayLabel(flow.eodLow.day)} — an overnight shortfall. Float about ${$(shortfall)} into checking before then. (Same-day dips that recover on their own don't count.)`}
         </p>
       </Card>
 
@@ -2666,7 +2679,7 @@ const CashFlowTimeline = ({ onGo }) => {
         <Card style={{ background: T.amberBg, border:`1px solid ${T.amberMid}`, marginBottom: 16 }}>
           <p style={{ fontSize: 13, fontWeight: 800, color: T.amber, marginBottom: 6 }}>💡 Suggested float</p>
           <p style={{ fontSize: 14, lineHeight: 1.6 }}>
-            Move about <strong>{$(shortfall)}</strong> from <strong>{sources[0].label}</strong> (has {$$(sources[0].bal)}) into Billing before {dayLabel(flow.low.day)}.
+            Move about <strong>{$(shortfall)}</strong> from <strong>{sources[0].label}</strong> (has {$$(sources[0].bal)}) into Billing before {dayLabel(flow.eodLow.day)}.
             {sources[1] ? ` Backup: ${sources[1].label} (${$$(sources[1].bal)}).` : ''}
             {flow.allocatable > 0 ? ` You also have ~${$(flow.allocatable)} of ADU rent to allocate.` : ''}
           </p>
@@ -2748,14 +2761,14 @@ const CashFlowTimeline = ({ onGo }) => {
       {/* THE WALK */}
       <Card style={{ marginBottom: 16 }}>
         <p style={{ fontWeight: 700, marginBottom: 4 }}>The walk — every move {isFuture ? `in ${monthLabel.split(' ')[0]}` : 'left this month'}</p>
-        <p style={{ fontSize: 12, color: T.dim, marginBottom: 12 }}>Outflows apply before income on the same day (worst case), so the low point is honest.</p>
+        <p style={{ fontSize: 12, color: T.dim, marginBottom: 12 }}>Outflows apply before income on the same day (worst case). A row below zero is highlighted — but a dip that recovers by day's end clears at the bank, so only overnight-negative days count as a shortfall.</p>
         <div style={{ display:'flex', justifyContent:'space-between', fontSize: 12, color: T.dim, padding:'4px 0', borderBottom:`1px solid ${T.border}` }}>
           <span>{dayLabel(flow.asOfDay)} · Starting balance</span>
           <span style={{ fontWeight: 700, color: T.ink }}>{$$(flow.start)}</span>
         </div>
         {flow.walk.length === 0 && <p style={{ fontSize: 13, color: T.dim, padding:'14px 0', textAlign:'center' }}>Nothing left to post this month.</p>}
         {flow.walk.map((e, i) => (
-          <div key={i} style={{ display:'flex', alignItems:'center', gap: 10, padding:'8px 0', borderBottom:`1px solid ${T.border}` }}>
+          <div key={i} style={{ display:'flex', alignItems:'center', gap: 10, borderBottom:`1px solid ${T.border}`, ...(e.balance < 0 ? { background: T.coralBg, padding:'8px 10px', margin:'0 -10px', borderRadius: 6 } : { padding:'8px 0' }) }}>
             <span style={{ fontSize: 11, color: T.dim, width: 52, flexShrink: 0 }}>{dayLabel(e.day)}</span>
             <span style={{ fontSize: 14, flexShrink: 0 }}>{kindIcon[e.kind]}</span>
             <span style={{ flex: 1, fontSize: 13, color: T.ink }}>{e.label}</span>
@@ -3287,7 +3300,7 @@ const Today = ({ onGo }) => {
   const totals = recomputeTotals(acct);
   const asOf = Math.min(new Date().getDate(), monthCycle(D, 0).endDay);
   const flow = buildProjection({ ...D, accounts: acct }, asOf);
-  const covered = flow.low.balance >= 0;
+  const covered = flow.eodLow.balance >= 0;
   const monthAbbr = (monthCycle(D, 0).label || '').split(' ')[0].slice(0,3);
 
   const setBal = (k, v) => {
@@ -3322,7 +3335,7 @@ const Today = ({ onGo }) => {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:10, flexWrap:'wrap' }}>
           <div>
             <p style={{ fontWeight:800, fontSize:15, color: covered ? T.green : T.coral }}>{covered ? '✓ Billing covers the month' : '⚠ Billing runs short this month'}</p>
-            <p style={{ fontSize:13, color:T.dim, marginTop:2 }}>Lowest point {$$(flow.low.balance)} around {monthAbbr} {flow.low.day}</p>
+            <p style={{ fontSize:13, color:T.dim, marginTop:2 }}>Lowest day-end {$$(flow.eodLow.balance)} around {monthAbbr} {flow.eodLow.day}</p>
           </div>
           <span style={{ fontSize:13, fontWeight:700, color:T.ink, whiteSpace:'nowrap' }}>See the month →</span>
         </div>

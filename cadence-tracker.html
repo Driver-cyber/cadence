@@ -271,8 +271,8 @@
   {
     "project": "Cadence",
     "repo": "Driver-cyber/cadence",
-    "updated": "2026-12-07",
-    "phase": "Cash-flow cockpit shipped on branch — live-use refinement (2027 benefits, date fixes)",
+    "updated": "2026-12-14",
+    "phase": "Cash-flow cockpit live — live-use refinement (2027 benefits, date + shortfall logic)",
     "branch": "claude/cadence-claude-export-feature-5bxn1a",
     "deploy_url": "cadence.pages.dev",
     "columns": [
@@ -287,6 +287,12 @@
           }
         ],
         "shipped": [
+          {
+            "date": "2026-12-14",
+            "what": "This Month shortfall alerts now ignore same-day-resolved dips: a balance that goes negative intraday but recovers by day's end (just transaction ordering) no longer raises a false float alert. Added an end-of-day low to the projection engine driving the headline / float / pay-period verdicts; the walk lightly highlights any below-zero row (coral band + red number) so transient dips stay visible.",
+            "tags": ["cash-flow", "ux", "bug-fix", "engine"],
+            "learned": "The bank clears same-day transactions together, so the honest 'will I overdraft' signal is the end-of-day balance, not the worst-case intraday order. Show the intraday dip (highlighted) but only alert on overnight-negative days."
+          },
           {
             "date": "2026-12-07",
             "what": "Explained paycheck line: each Colas income line shows a collapsible 'How we get to $3,650' breakdown (gross → 2027 pre-tax deductions → est. taxes → raw net → W-4 trim → net), with an amber guardrail that warns + offers reset if the amount is edited off the breakdown. Finalized 2027 benefit elections baked in.",
